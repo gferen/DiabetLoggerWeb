@@ -196,7 +196,7 @@ window.__I18N = window.__I18N || {}; window.__I18N["it"] = {
  "calc_dose_over_20": "Dose calcolata > 20 U. Ricontrolla prima dell’iniezione.",
  "calc_evening_hypo": "Ipoglicemia (glicemia {bg}). Assumi carboidrati, attendi, ricontrolla.",
  "calc_breakdown": "{xe} XE × {ic} U/XE + {corr} di correzione = {total} U",
- "calc_breakdown_profile": "{carbs} ÷ RI/CHO {cr} = {meal} U · correzione ({bg} − {target}) ÷ FSI {isf} = {raw} U, insulina attiva −{iob} U → {corr} U · totale {total} U",
+ "calc_breakdown_profile": "{carbs} ÷ CR {cr} = {meal} U · correzione ({bg} − {target}) ÷ ISF {isf} = {raw} U, insulina attiva −{iob} U → {corr} U · totale {total} U",
  "title_meal": "Pasto · Diabet Logger",
  "title_print": "Per il dietista · Diabet Logger",
  "title_profiles": "Profili — Diabet Logger",

@@ -195,7 +195,7 @@
   "calc_dose_over_20": "Berekende dosis > 20 U. Controleer vóór het spuiten.",
   "calc_evening_hypo": "Hypoglykemie (BG {bg}). Neem koolhydraten, wacht, meet opnieuw.",
   "calc_breakdown": "{xe} XE × {ic} U/XE + {corr} correctie = {total} U",
-  "calc_breakdown_profile": "{carbs} ÷ KH-ratio {cr} = {meal} U · correctie ({bg} − {target}) ÷ ISF {isf} = {raw} U, actieve insuline −{iob} U → {corr} U · totaal {total} U",
+  "calc_breakdown_profile": "{carbs} ÷ CR {cr} = {meal} U · correctie ({bg} − {target}) ÷ ISF {isf} = {raw} U, actieve insuline −{iob} U → {corr} U · totaal {total} U",
   "title_meal": "Maaltijd · Diabet Logger",
   "title_print": "Voor de diëtist · Diabet Logger",
   "title_profiles": "Profielen — Diabet Logger",

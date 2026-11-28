@@ -196,7 +196,7 @@ window.__I18N = window.__I18N || {}; window.__I18N["pl"] = {
  "calc_dose_over_20": "Obliczona dawka > 20 U. Sprawdź przed wstrzyknięciem.",
  "calc_evening_hypo": "Hipoglikemia (glikemia {bg}). Przyjmij węglowodany, odczekaj, zmierz ponownie.",
  "calc_breakdown": "{xe} XE × {ic} U/XE + {corr} korekty = {total} U",
- "calc_breakdown_profile": "{carbs} ÷ WW {cr} = {meal} U · korekta ({bg} − {target}) ÷ ISF {isf} = {raw} U, aktywna insulina −{iob} U → {corr} U · razem {total} U",
+ "calc_breakdown_profile": "{carbs} ÷ CR {cr} = {meal} U · korekta ({bg} − {target}) ÷ ISF {isf} = {raw} U, aktywna insulina −{iob} U → {corr} U · razem {total} U",
  "title_meal": "Posiłek · Diabet Logger",
  "title_print": "Dla dietetyka · Diabet Logger",
  "title_profiles": "Profile — Diabet Logger",
