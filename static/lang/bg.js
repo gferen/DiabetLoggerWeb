@@ -193,6 +193,7 @@ window.__I18N = window.__I18N || {}; window.__I18N["bg"] = {
  "calc_dose_over_20": "Изчислена доза > 20 U. Провери преди инжектиране.",
  "calc_evening_hypo": "Хипогликемия (BG {bg}). Приеми въглехидрати, изчакай, ретестирай.",
  "calc_breakdown": "{xe} XE × {ic} U/XE + {corr} корекция = {total} U",
+ "calc_breakdown_profile": "{carbs} ÷ CR {cr} = {meal} U · корекция ({bg} − {target}) ÷ ISF {isf} = {raw} U, активен инсулин −{iob} U → {corr} U · общо {total} U",
  "title_meal": "Хранене · Diabet Logger",
  "title_print": "За диетолог · Diabet Logger",
  "title_profiles": "Профили — Diabet Logger",

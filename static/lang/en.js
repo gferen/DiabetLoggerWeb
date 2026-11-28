@@ -196,6 +196,7 @@ window.__I18N = window.__I18N || {}; window.__I18N["en"] = {
  "calc_dose_over_20": "Calculated dose > 20 U. Double-check before injecting.",
  "calc_evening_hypo": "Hypoglycaemia (BG {bg}). Take carbohydrates, wait, re-test.",
  "calc_breakdown": "{xe} XE × {ic} U/XE + {corr} correction = {total} U",
+ "calc_breakdown_profile": "{carbs} ÷ CR {cr} = {meal} U · correction ({bg} − {target}) ÷ ISF {isf} = {raw} U, active insulin −{iob} U → {corr} U · total {total} U",
  "title_meal": "Meal · Diabet Logger",
  "title_print": "For the dietitian · Diabet Logger",
  "title_profiles": "Profiles — Diabet Logger",

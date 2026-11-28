@@ -9,6 +9,7 @@ Auth options (any combo):
 Entry types: bg (mmol/L), fast (U), slow (U), ketones (mmol/L), meal (XE)
 """
 import os
+import math
 import json
 import secrets
 import sqlite3
@@ -283,6 +284,10 @@ DEFAULT_RULES = {
     "evening_slow_dose": 15.0,
     # XE conventions (informational)
     "xe_grams_carbs": 12.0,   # 1 XE = 12g carbs (BG/DE standard)
+    # Profile calculator (DIABET_CALC_FROM_PROFILE=1) — owner decisions 2026-11-28
+    "correction_target_bg": 7.0,  # correction = (BG − this) / ISF; signed (below → negative)
+    "iob_dia_hours": 3.5,         # Fiasp duration of action for insulin-on-board
+    "iob_peak_minutes": 55.0,     # peak of the exponential IOB curve (Fiasp)
 }
 
 
@@ -327,6 +332,9 @@ class SettingsPayload(BaseModel):
     evening_snack_desc: Optional[str] = Field(None, max_length=200)
     evening_slow_dose: Optional[float] = Field(None, gt=0, lt=100)
     xe_grams_carbs: Optional[float] = Field(None, gt=0, lt=100)
+    correction_target_bg: Optional[float] = Field(None, ge=4, le=12)
+    iob_dia_hours: Optional[float] = Field(None, ge=2, le=8)
+    iob_peak_minutes: Optional[float] = Field(None, ge=20, le=120)
 
 
 # ---------- AUTH ----------
@@ -559,6 +567,8 @@ def api_reset_settings():
 class DoseCalcPayload(BaseModel):
     bg: float = Field(..., gt=0, le=30)   # mmol/L; > 30 is almost surely mg/dL
     xe: float = Field(..., ge=0, lt=30)
+    # Grams of carbs; used only by the profile calculator and wins over XE when given.
+    carbs_g: Optional[float] = Field(None, gt=0, lt=500)
 
 
 # ---------- CALCULATOR FROM THE ACTIVE PUMP PROFILE (behind a flag) ----------
@@ -582,16 +592,57 @@ def _segment_value(segments, hhmm: str):
     return float(cur["value"])
 
 
+def _active_profile_row(c, day: str, cols: str):
+    """The single definition of "active profile": latest active_from <= day
+    (newest row wins a same-day tie). Used by the calculator and /api/profiles/active."""
+    return c.execute(f"SELECT {cols} FROM basal_profiles WHERE active_from <= ? "
+                     "ORDER BY active_from DESC, id DESC LIMIT 1", (day,)).fetchone()
+
+
+def _local_today() -> str:
+    return datetime.now(timezone.utc).astimezone(get_local_tz()).date().isoformat()
+
+
 def _profile_for(now_local: datetime):
-    day = now_local.date().isoformat()
     with db() as c:
-        row = c.execute(
-            "SELECT name, active_from, isf, cr FROM basal_profiles "
-            "WHERE active_from <= ? ORDER BY active_from DESC LIMIT 1", (day,)).fetchone()
+        row = _active_profile_row(c, now_local.date().isoformat(), "name, active_from, isf, cr")
     if not row:
         return None
     return {"name": row["name"], "active_from": row["active_from"],
             "isf": json.loads(row["isf"] or "[]"), "cr": json.loads(row["cr"] or "[]")}
+
+
+def _iob_fraction(t_min: float, dia_min: float, peak_min: float) -> float:
+    """Share of a bolus still active t_min after it (exponential curve, the
+    OpenAPS/Loop model; Fiasp peak ~55 min). 1 at t=0, 0 at/after DIA."""
+    if t_min < 0 or t_min >= dia_min:
+        return 0.0 if t_min >= dia_min else 1.0
+    td, tp = dia_min, peak_min
+    if not (0 < tp < td / 2):                       # curve undefined → linear
+        return 1 - t_min / td
+    tau = tp * (1 - tp / td) / (1 - 2 * tp / td)
+    a = 2 * tau / td
+    S = 1 / (1 - a + (1 + a) * math.exp(-td / tau))
+    f = 1 - S * (1 - a) * ((t_min ** 2 / (tau * td * (1 - a)) - t_min / tau - 1) * math.exp(-t_min / tau) + 1)
+    return min(1.0, max(0.0, f))
+
+
+def _iob(now_utc: datetime, dia_h: float, peak_m: float) -> float:
+    """Insulin on board from rapid-acting ('fast') entries. Times are parsed
+    (naive = UTC); future-dated rows are ignored."""
+    dia_min = dia_h * 60
+    cutoff = (now_utc - timedelta(minutes=dia_min) - timedelta(days=1)).isoformat()  # wide string pre-filter
+    with db() as c:
+        rows = c.execute("SELECT value, time FROM entries WHERE type='fast' AND time >= ?", (cutoff,)).fetchall()
+    total = 0.0
+    for r in rows:
+        try:
+            age = (now_utc - _utc(r["time"])).total_seconds() / 60
+        except (ValueError, TypeError):
+            continue
+        if 0 <= age < dia_min:
+            total += float(r["value"]) * _iob_fraction(age, dia_min, peak_m)
+    return total
 
 
 def _round_step(x: float, step: float = 0.05) -> float:
@@ -632,24 +683,42 @@ def calc_dose(payload: DoseCalcPayload):
     meal_dose = xe * ic
     total = round(meal_dose + correction, 2)
 
-    # Active pump profile (flagged): CR g/U → U/XE, correction by ISF above the
-    # target ceiling. No reverse correction below target, no insulin-on-board —
-    # both are owner decisions (see report); the stacking warning below stays.
+    # Active pump profile (flagged), owner decisions 2026-11-28:
+    #   meal = carbs ÷ CR (grams win over XE; XE → grams via xe_grams_carbs)
+    #   correction = (BG − correction_target_bg) ÷ ISF(now), signed (below target reduces the meal part)
+    #   IOB (fast entries, DIA iob_dia_hours) is taken off a positive correction only, never below 0
+    #   total ≥ 0, steps of 0.05 U. Needs both CR and ISF, otherwise the old behaviour.
     source = {"kind": "settings"}
+    breakdown_key, bparams = "calc_breakdown", None
+    extra = {}
     if CALC_FROM_PROFILE:
-        now_local = datetime.now(timezone.utc).astimezone(get_local_tz())
+        now_utc = datetime.now(timezone.utc)
+        now_local = now_utc.astimezone(get_local_tz())
         prof = _profile_for(now_local)
         hhmm = now_local.strftime("%H:%M")
         cr = _segment_value(prof["cr"], hhmm) if prof else None
         isf = _segment_value(prof["isf"], hhmm) if prof else None
-        if cr and cr > 0:
-            ic = round(float(s["xe_grams_carbs"]) / cr, 3)            # U per XE
-            meal_dose = xe * ic
-            target_hi = float(s["target_bg_high"])
-            correction = _round_step(max(0.0, (bg - target_hi) / isf)) if isf and isf > 0 else correction
-            total = _round_step(meal_dose + correction)
+        if cr and cr > 0 and isf and isf > 0:
+            g_per_xe = float(s["xe_grams_carbs"])
+            ic = round(g_per_xe / cr, 3)                                  # U per XE (shown)
+            carbs = float(payload.carbs_g) if payload.carbs_g is not None else xe * g_per_xe
+            meal_dose = carbs / cr
+            target = float(s["correction_target_bg"])
+            raw = (bg - target) / isf
+            iob = _iob(now_utc, float(s["iob_dia_hours"]), float(s["iob_peak_minutes"]))
+            net = max(0.0, raw - iob) if raw > 0 else raw
+            correction = _round_step(net)
+            total = max(0.0, _round_step(meal_dose + correction))
+            iob_r, raw_r = round(iob, 2), _round_step(raw)
+            carbs_txt = (f"{payload.carbs_g:g} g" if payload.carbs_g is not None
+                         else f"{xe:g} XE = {carbs:g} g")
             source = {"kind": "profile", "name": prof["name"], "active_from": prof["active_from"],
-                      "cr_g_per_u": cr, "isf": isf, "target_high": target_hi, "at": hhmm}
+                      "cr_g_per_u": cr, "isf": isf, "target": target, "at": hhmm,
+                      "carbs_from": "g" if payload.carbs_g is not None else "xe"}
+            extra = {"carbs_g_used": round(carbs, 1), "correction_raw_units": raw_r, "iob_units": iob_r}
+            breakdown_key = "calc_breakdown_profile"
+            bparams = {"carbs": carbs_txt, "cr": cr, "meal": round(meal_dose, 2), "bg": bg, "target": target,
+                       "isf": isf, "raw": raw_r, "iob": iob_r, "corr": correction, "total": total}
 
     warnings = []
     if bg >= s["ketones_check_threshold"]:
@@ -689,8 +758,12 @@ def calc_dose(payload: DoseCalcPayload):
         "meal_units": round(meal_dose, 2),
         "correction_units": correction,
         "recommended_units": total,
-        "breakdown": f"{xe} XE × {ic} U/XE + {correction} корекция = {total} U",
-        "breakdown_params": {"xe": xe, "ic": ic, "corr": correction, "total": total},
+        "breakdown": (f"{xe} XE × {ic} U/XE + {correction} корекция = {total} U" if bparams is None else
+                      f"{bparams['carbs']} ÷ CR {bparams['cr']} = {bparams['meal']} U; корекция ({bg} − {bparams['target']}) ÷ ISF "
+                      f"{bparams['isf']} = {bparams['raw']} U, активен инсулин −{bparams['iob']} U → {correction} U; общо {total} U"),
+        "breakdown_params": bparams or {"xe": xe, "ic": ic, "corr": correction, "total": total},
+        **({"breakdown_key": breakdown_key} if bparams else {}),
+        **extra,
         "source": source,
         "warnings": warnings,
     }
@@ -1615,13 +1688,8 @@ def delete_profile(pid: int):
 @app.get("/api/profiles/active", dependencies=[Depends(check_auth)])
 def active_profile():
     """Return the profile with the latest active_from that is <= today."""
-    today = datetime.now().strftime("%Y-%m-%d")
     with db() as c:
-        row = c.execute(
-            "SELECT id, name, active_from, basal, isf, cr, notes "
-            "FROM basal_profiles WHERE active_from <= ? ORDER BY active_from DESC LIMIT 1",
-            (today,),
-        ).fetchone()
+        row = _active_profile_row(c, _local_today(), "id, name, active_from, basal, isf, cr, notes")
     if not row:
         return {"active": None}
     return {

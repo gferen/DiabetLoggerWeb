@@ -196,6 +196,7 @@ window.__I18N = window.__I18N || {}; window.__I18N["pt-PT"] = {
  "calc_dose_over_20": "Dose calculada > 20 U. Verifica antes de injetar.",
  "calc_evening_hypo": "Hipoglicemia (glicemia {bg}). Toma hidratos de carbono, espera e volta a medir.",
  "calc_breakdown": "{xe} XE × {ic} U/XE + {corr} de correção = {total} U",
+ "calc_breakdown_profile": "{carbs} ÷ RIC {cr} = {meal} U · correção ({bg} − {target}) ÷ FSI {isf} = {raw} U, insulina ativa −{iob} U → {corr} U · total {total} U",
  "title_meal": "Refeição · Diabet Logger",
  "title_print": "Para o nutricionista · Diabet Logger",
  "title_profiles": "Perfis — Diabet Logger",

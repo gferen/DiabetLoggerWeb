@@ -196,6 +196,7 @@ window.__I18N = window.__I18N || {}; window.__I18N["de"] = {
  "calc_dose_over_20": "Berechnete Dosis > 20 U. Vor dem Spritzen überprüfen.",
  "calc_evening_hypo": "Hypoglykämie (BZ {bg}). Kohlenhydrate einnehmen, warten, erneut messen.",
  "calc_breakdown": "{xe} XE × {ic} U/XE + {corr} Korrektur = {total} U",
+ "calc_breakdown_profile": "{carbs} ÷ KE-Faktor {cr} = {meal} U · Korrektur ({bg} − {target}) ÷ ISF {isf} = {raw} U, aktives Insulin −{iob} U → {corr} U · gesamt {total} U",
  "title_meal": "Mahlzeit · Diabet Logger",
  "title_print": "Für die Ernährungsberatung · Diabet Logger",
  "title_profiles": "Profile — Diabet Logger",
