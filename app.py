@@ -706,19 +706,22 @@ def calc_dose(payload: DoseCalcPayload):
             target = float(s["correction_target_bg"])
             raw = (bg - target) / isf
             iob = _iob(now_utc, float(s["iob_dia_hours"]), float(s["iob_peak_minutes"]))
-            net = max(0.0, raw - iob) if raw > 0 else raw
+            applied = min(iob, raw) if raw > 0 else 0.0    # IOB actually taken off the correction
+            net = raw - applied
             correction = _round_step(net)
             total = max(0.0, _round_step(meal_dose + correction))
             iob_r, raw_r = round(iob, 2), _round_step(raw)
+            iob_used = round(raw_r - correction, 2) if raw > 0 else 0.0   # shown: raw − used = corr
             carbs_txt = (f"{payload.carbs_g:g} g" if payload.carbs_g is not None
                          else f"{xe:g} XE = {carbs:g} g")
             source = {"kind": "profile", "name": prof["name"], "active_from": prof["active_from"],
                       "cr_g_per_u": cr, "isf": isf, "target": target, "at": hhmm,
                       "carbs_from": "g" if payload.carbs_g is not None else "xe"}
-            extra = {"carbs_g_used": round(carbs, 1), "correction_raw_units": raw_r, "iob_units": iob_r}
+            extra = {"carbs_g_used": round(carbs, 1), "correction_raw_units": raw_r, "iob_units": iob_r,
+                     "iob_used_units": iob_used}
             breakdown_key = "calc_breakdown_profile"
             bparams = {"carbs": carbs_txt, "cr": cr, "meal": round(meal_dose, 2), "bg": bg, "target": target,
-                       "isf": isf, "raw": raw_r, "iob": iob_r, "corr": correction, "total": total}
+                       "isf": isf, "raw": raw_r, "iob": iob_used, "corr": correction, "total": total}
 
     warnings = []
     if bg >= s["ketones_check_threshold"]:

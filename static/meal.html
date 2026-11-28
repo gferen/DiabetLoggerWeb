@@ -399,7 +399,7 @@ async function autoCalc() {
         ${warnings}
       `;
       saveBtn.disabled = false;
-      saveBtn.textContent = t('meal_save_with_dose', { u: d.recommended_units });
+      updateSaveBtnLabel();
     }
   } catch(e) {
     if (e.message !== 'Unauthorized') toast(e.message, 'error');
@@ -420,9 +420,10 @@ function updateSaveBtnLabel() {
   if (calcData.blocked) {
     saveBtn.textContent = t('meal_save_no_insulin');
   } else if (useOverride && !isNaN(overrideVal)) {
-    saveBtn.textContent = t('meal_save_with_dose_override', { u: overrideVal });
+    saveBtn.textContent = overrideVal > 0 ? t('meal_save_with_dose_override', { u: overrideVal }) : t('meal_save_no_insulin');
   } else {
-    saveBtn.textContent = t('meal_save_with_dose', { u: calcData.recommended_units });
+    // profile calculator can propose 0 U (below target / insulin on board) → no bolus row is saved
+    saveBtn.textContent = calcData.recommended_units > 0 ? t('meal_save_with_dose', { u: calcData.recommended_units }) : t('meal_save_no_insulin');
   }
 }
 document.addEventListener('input', (e) => {
