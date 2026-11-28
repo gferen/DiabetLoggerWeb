@@ -45,8 +45,13 @@ else
   echo "== static only → no rebuild (bind mount)"
   ssh -o BatchMode=yes $HOST "cd $DIR && docker compose $PROJ up -d 2>&1 | tail -1"
 fi
-ssh -o BatchMode=yes $HOST "echo $REV > $DIR/.deployed-rev; sleep 4; curl -s localhost:$PORT/api/health; echo; docker exec $CT md5sum /app/app.py /app/static/index.html" 
-echo "local: $(git show HEAD:app.py | md5sum | cut -c1-32)  app.py | $(git show HEAD:static/index.html | md5sum | cut -c1-32)  index.html"
+REMOTE_MD5=$(ssh -o BatchMode=yes $HOST "echo $REV > $DIR/.deployed-rev; sleep 4; curl -s localhost:$PORT/api/health >&2; echo >&2; docker exec $CT md5sum /app/app.py /app/static/index.html")
+echo "$REMOTE_MD5"
+LOCAL_APP=$(git show HEAD:app.py | md5sum | cut -c1-32); LOCAL_IDX=$(git show HEAD:static/index.html | md5sum | cut -c1-32)
+echo "local: $LOCAL_APP  app.py | $LOCAL_IDX  index.html"
+# The running container must carry exactly this commit's code (a stale image once slipped through).
+grep -q "^$LOCAL_APP  /app/app.py" <<<"$REMOTE_MD5" && grep -q "^$LOCAL_IDX  /app/static/index.html" <<<"$REMOTE_MD5" \
+  || { echo "!! md5 MISMATCH: container does not run HEAD — rerun with FORCE_BUILD=1"; exit 3; }
 if [ "$TARGET" = live ]; then
   echo "== rotate backups (keep pre-p0 + newest 3; DB snapshots: 7-day buffer)"
   ssh -o BatchMode=yes $HOST "DEPLOY_LIVE_DIR=$DIR bash -s" < "$(dirname "$0")/rotate_backups.sh" -- --apply --keep 3 | grep -E "DO|buffered:" || true

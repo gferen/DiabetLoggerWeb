@@ -28,6 +28,9 @@ services:
       # Ползва се само за групиране по календарен ден (daily breakdown,
       # active-day counts). Съхранението остава UTC.
       - DIABET_TZ=${DIABET_TZ:-Europe/Sofia}
+      # Dose calculator from the active pump profile (CR/ISF); target/DIA/curve are in Settings.
+      # Rollback: remove this line + docker compose up -d (no rebuild needed).
+      - DIABET_CALC_FROM_PROFILE=1
       # === STORAGE ===
       - DIABET_DB=/data/diabet.db
       # === CGM SYNC (juggluco_pull.py) ===
