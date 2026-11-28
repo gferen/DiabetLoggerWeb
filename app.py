@@ -288,6 +288,7 @@ DEFAULT_RULES = {
     "correction_target_bg": 7.0,  # correction = (BG − this) / ISF; signed (below → negative)
     "iob_dia_hours": 3.5,         # Fiasp duration of action for insulin-on-board
     "iob_peak_minutes": 55.0,     # peak of the exponential IOB curve (Fiasp)
+    "iob_curve": "linear",        # owner 2026-11-28: linear (counts more IOB → smaller correction)
 }
 
 
@@ -335,6 +336,7 @@ class SettingsPayload(BaseModel):
     correction_target_bg: Optional[float] = Field(None, ge=4, le=12)
     iob_dia_hours: Optional[float] = Field(None, ge=2, le=8)
     iob_peak_minutes: Optional[float] = Field(None, ge=20, le=120)
+    iob_curve: Optional[Literal["linear", "exponential"]] = None
 
 
 # ---------- AUTH ----------
@@ -612,11 +614,14 @@ def _profile_for(now_local: datetime):
             "isf": json.loads(row["isf"] or "[]"), "cr": json.loads(row["cr"] or "[]")}
 
 
-def _iob_fraction(t_min: float, dia_min: float, peak_min: float) -> float:
-    """Share of a bolus still active t_min after it (exponential curve, the
-    OpenAPS/Loop model; Fiasp peak ~55 min). 1 at t=0, 0 at/after DIA."""
+def _iob_fraction(t_min: float, dia_min: float, peak_min: float, curve: str = "exponential") -> float:
+    """Share of a bolus still active t_min after it. 'linear': straight line to 0
+    at DIA (the default setting). 'exponential': OpenAPS/Loop model (Fiasp peak
+    ~55 min). 1 at t=0, 0 at/after DIA."""
     if t_min < 0 or t_min >= dia_min:
         return 0.0 if t_min >= dia_min else 1.0
+    if curve == "linear":
+        return 1 - t_min / dia_min
     td, tp = dia_min, peak_min
     if not (0 < tp < td / 2):                       # curve undefined → linear
         return 1 - t_min / td
@@ -627,7 +632,7 @@ def _iob_fraction(t_min: float, dia_min: float, peak_min: float) -> float:
     return min(1.0, max(0.0, f))
 
 
-def _iob(now_utc: datetime, dia_h: float, peak_m: float) -> float:
+def _iob(now_utc: datetime, dia_h: float, peak_m: float, curve: str = "linear") -> float:
     """Insulin on board from rapid-acting ('fast') entries. Times are parsed
     (naive = UTC); future-dated rows are ignored."""
     dia_min = dia_h * 60
@@ -641,7 +646,7 @@ def _iob(now_utc: datetime, dia_h: float, peak_m: float) -> float:
         except (ValueError, TypeError):
             continue
         if 0 <= age < dia_min:
-            total += float(r["value"]) * _iob_fraction(age, dia_min, peak_m)
+            total += float(r["value"]) * _iob_fraction(age, dia_min, peak_m, curve)
     return total
 
 
@@ -705,7 +710,8 @@ def calc_dose(payload: DoseCalcPayload):
             meal_dose = carbs / cr
             target = float(s["correction_target_bg"])
             raw = (bg - target) / isf
-            iob = _iob(now_utc, float(s["iob_dia_hours"]), float(s["iob_peak_minutes"]))
+            curve = s.get("iob_curve") if s.get("iob_curve") in ("linear", "exponential") else "linear"
+            iob = _iob(now_utc, float(s["iob_dia_hours"]), float(s["iob_peak_minutes"]), curve)
             applied = min(iob, raw) if raw > 0 else 0.0    # IOB actually taken off the correction
             net = raw - applied
             correction = _round_step(net)
@@ -716,7 +722,8 @@ def calc_dose(payload: DoseCalcPayload):
                          else f"{xe:g} XE = {carbs:g} g")
             source = {"kind": "profile", "name": prof["name"], "active_from": prof["active_from"],
                       "cr_g_per_u": cr, "isf": isf, "target": target, "at": hhmm,
-                      "carbs_from": "g" if payload.carbs_g is not None else "xe"}
+                      "carbs_from": "g" if payload.carbs_g is not None else "xe",
+                      "iob_curve": curve, "dia_h": float(s["iob_dia_hours"]), "g_per_xe": g_per_xe}
             extra = {"carbs_g_used": round(carbs, 1), "correction_raw_units": raw_r, "iob_units": iob_r,
                      "iob_used_units": iob_used}
             breakdown_key = "calc_breakdown_profile"

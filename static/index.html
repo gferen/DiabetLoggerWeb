@@ -1014,6 +1014,20 @@
           <span id="settings-status" style="font-size:13px;color:var(--muted)" role="status"></span>
         </div>
       </div>
+      <div class="setting" id="calc-settings">
+        <label for="corr-target-input" data-i18n="calc_set_title">Калкулатор от помпения профил</label>
+        <p class="hint" style="margin-bottom:8px" data-i18n="calc_set_note">Ползва се на „Хранене“. CR и ISF идват от активния профил; тук са целта и активният инсулин. Промяната важи веднага.</p>
+        <div class="actions" style="flex-wrap:wrap;gap:8px 16px">
+          <span><span data-i18n="calc_set_target">Цел за корекция, mmol/L</span> <input type="number" id="corr-target-input" step="0.1" min="4" max="12" placeholder="7.0" inputmode="decimal"></span>
+          <span><span data-i18n="calc_set_dia">Активен инсулин (DIA), часове</span> <input type="number" id="iob-dia-input" step="0.5" min="2" max="8" placeholder="3.5" inputmode="decimal"></span>
+          <span><span data-i18n="calc_set_curve">Крива</span> <select id="iob-curve-select">
+            <option value="linear" data-i18n="calc_curve_linear">линейна</option>
+            <option value="exponential" data-i18n="calc_curve_exp">експоненциална</option>
+          </select></span>
+          <button class="btn secondary" onclick="saveCalcSettings()" data-i18n="meal_save_settings">Запази</button>
+          <span id="calc-settings-status" style="font-size:13px;color:var(--muted)" role="status"></span>
+        </div>
+      </div>
       <div class="setting" id="tz-block">
         <label for="tz-select" data-i18n="tz_label">Часова зона за дневните статистики и отчети</label>
         <p class="hint" style="margin-bottom:8px" data-i18n="tz_note">Определя къде свършва денят. Часовете, които виждаш и въвеждаш, следват устройството.</p>
@@ -1126,7 +1140,7 @@ function makeDemo() {
   const yesterday = shiftDay(nowLocalParts().date, -1);
   profiles[yesterday] = { date: yesterday, profile: 'slow', notes: '@@demo_n_plateau' };
   // i18n-ignore-end
-  const settings = { xe_grams_carbs: 12 };
+  const settings = { xe_grams_carbs: 12, correction_target_bg: 7.0, iob_dia_hours: 3.5, iob_curve: 'linear' };
   let tz = 'Europe/Sofia';
 
   const trn = e => (typeof e.notes === 'string' && e.notes.startsWith('@@')) ? { ...e, notes: t(e.notes.slice(2)) } : e;
@@ -1366,6 +1380,9 @@ async function loadSettings() {
   try {
     const s = await api('/settings');
     document.getElementById('xe-grams-input').value = s.xe_grams_carbs;
+    document.getElementById('corr-target-input').value = s.correction_target_bg ?? 7.0;
+    document.getElementById('iob-dia-input').value = s.iob_dia_hours ?? 3.5;
+    document.getElementById('iob-curve-select').value = s.iob_curve === 'exponential' ? 'exponential' : 'linear';
   } catch(e) { /* тихо - настройките не са критични за начално зареждане */ }
 }
 
@@ -1390,6 +1407,25 @@ async function saveSettings() {
       statusEl.textContent = t('toast_error') + e.message;
       statusEl.style.color = 'var(--danger)';
     }
+  }
+}
+
+async function saveCalcSettings() {
+  const statusEl = document.getElementById('calc-settings-status');
+  const target = parseFloat(document.getElementById('corr-target-input').value);
+  const dia = parseFloat(document.getElementById('iob-dia-input').value);
+  const curve = document.getElementById('iob-curve-select').value;
+  const bad = (msg) => { statusEl.textContent = msg; statusEl.style.color = 'var(--danger)'; };
+  if (!(target >= 4 && target <= 12)) return bad(t('calc_set_target_invalid'));
+  if (!(dia >= 2 && dia <= 8)) return bad(t('calc_set_dia_invalid'));
+  try {
+    await api('/settings', { method: 'PUT',
+      body: JSON.stringify({ correction_target_bg: target, iob_dia_hours: dia, iob_curve: curve }) });
+    statusEl.textContent = t('saved_ok') + ' ✓';
+    statusEl.style.color = 'var(--ok)';
+    setTimeout(() => { statusEl.textContent = ''; }, 3000);
+  } catch(e) {
+    if (e.message !== 'Unauthorized') bad(t('toast_error') + e.message);
   }
 }
 
