@@ -1191,6 +1191,123 @@ check("отчет notes: fast носи meal_time", n_['за 3 XE']['meal_time'].
 c_a1.delete('/api/entries', headers=HA1)
 
 
+# ========== 23. Калкулатор от активния профил (флаг, по подразбиране ИЗКЛ.) ==========
+section("23. calc от профил: флаг изкл. = старо поведение; вкл. = CR/ISF от профила")
+c_a1.delete('/api/entries', headers=HA1)
+check("флагът е изключен по подразбиране", app_a1.CALC_FROM_PROFILE is False)
+seg = app_a1._segment_value
+S4 = [{'from':'00:00','value':4},{'from':'08:00','value':3},{'from':'11:00','value':3.5},{'from':'21:00','value':3.5}]
+check("ISF 07:59 → 4, 08:00 → 3, 10:59 → 3, 11:00 → 3.5, 23:30 → 3.5",
+      [seg(S4,'07:59'), seg(S4,'08:00'), seg(S4,'10:59'), seg(S4,'11:00'), seg(S4,'23:30')] == [4,3,3,3.5,3.5])
+check("сегменти от 06:00 → 05:00 взима последния (през полунощ)", seg([{'from':'06:00','value':2},{'from':'20:00','value':5}], '05:00') == 5)
+check("празни сегменти → None", seg([], '10:00') is None)
+r = c_a1.post('/api/profiles', json={'name':'QA const', 'active_from':'2020-01-01', 'basal':[0.5]*24,
+              'isf':[{'from':'00:00','value':3}], 'cr':[{'from':'00:00','value':12}], 'notes':''}, headers=HA1)
+check("профил CR 12 g/U, ISF 3 → създаден", r.status_code == 200, r.text[:150])
+d = dose(7.0, 3)
+check("флаг ИЗКЛ. → старото: 7.0/3 XE = 9 U, източник settings", d['recommended_units'] == 9 and d['source']['kind'] == 'settings', d)
+check("флаг ИЗКЛ. → няма breakdown_key/iob_units (отговорът е като преди)", 'breakdown_key' not in d and 'iob_units' not in d, d)
+d2 = c_a1.post('/api/calc-dose', json={'bg': 7.0, 'xe': 3, 'carbs_g': 30}, headers=HA1).json()
+check("флаг ИЗКЛ. + carbs_g → carbs_g се игнорира (9 U)", d2['recommended_units'] == 9 and d2['breakdown_params'] == d['breakdown_params'], d2)
+check("настройки: цел за корекция 7.0, DIA 3.5 ч, 1 XE = 12 g", app_a1.DEFAULT_RULES['correction_target_bg'] == 7.0
+      and app_a1.DEFAULT_RULES['iob_dia_hours'] == 3.5 and app_a1.DEFAULT_RULES['xe_grams_carbs'] == 12.0)
+def dose_g(bg, xe, g):
+    return c_a1.post('/api/calc-dose', json={'bg': bg, 'xe': xe, 'carbs_g': g}, headers=HA1).json()
+def put_fast(u, minutes_ago, naive=False):
+    t = datetime.now(timezone.utc) - timedelta(minutes=minutes_ago)
+    ts = t.strftime('%Y-%m-%dT%H:%M:%S') if naive else t.isoformat()
+    with app_a1.db() as c:
+        c.execute("INSERT INTO entries (type, value, time) VALUES ('fast', ?, ?)", (u, ts))
+def clear_entries():
+    with app_a1.db() as c:
+        c.execute("DELETE FROM entries")
+fr = app_a1._iob_fraction
+check("IOB крива: 1 при t=0, 0 при DIA и след DIA", fr(0, 210, 55) == 1.0 and fr(210, 210, 55) == 0 and fr(300, 210, 55) == 0)
+vals = [fr(m, 210, 55) for m in range(0, 211, 15)]
+check("IOB крива: монотонно намалява", all(x >= y for x, y in zip(vals, vals[1:])), vals)
+check("IOB крива (DIA 3.5 ч, пик 55 мин): 1 ч ≈ 0.62, 2 ч ≈ 0.20, 3 ч ≈ 0.02", abs(fr(60, 210, 55) - 0.623) < 0.005 and abs(fr(120, 210, 55) - 0.199) < 0.005 and fr(180, 210, 55) < 0.05, (fr(60,210,55), fr(120,210,55)))
+check("IOB крива: невалиден пик → линейна", abs(fr(105, 210, 150) - 0.5) < 1e-9)
+check("линейна крива: 1 при 0, 0.5 при DIA/2, 0 при DIA", fr(0, 210, 55, 'linear') == 1 and abs(fr(105, 210, 55, 'linear') - 0.5) < 1e-9 and fr(210, 210, 55, 'linear') == 0)
+check("по подразбиране кривата е линейна", app_a1.DEFAULT_RULES['iob_curve'] == 'linear')
+app_a1.CALC_FROM_PROFILE = True
+try:
+    clear_entries()
+    d = dose(7.0, 3)
+    check("ВКЛ.: 3 XE при CR 12 → 3 U (1 U/XE), КЗ = цел 7.0 → корекция 0", d['ic_ratio'] == 1.0 and d['meal_units'] == 3.0 and d['correction_units'] == 0 and d['recommended_units'] == 3.0, d)
+    check("ВКЛ.: източник = профил, цел 7.0", d['source']['kind'] == 'profile' and d['source']['cr_g_per_u'] == 12 and d['source']['isf'] == 3 and d['source']['target'] == 7.0, d['source'])
+    check("ВКЛ.: breakdown_key + параметри", d.get('breakdown_key') == 'calc_breakdown_profile' and d['breakdown_params']['total'] == 3.0 and d['iob_units'] == 0, d)
+    d = dose(10.0, 0); check("10 / 0 XE → (10−7)/3 = 1.0 U", d['recommended_units'] == 1.0 and d['correction_units'] == 1.0, d)
+    d = dose(16.0, 0); check("16 / 0 XE → (16−7)/3 = 3.0 U", d['recommended_units'] == 3.0, d)
+    d = dose(8.0, 0); check("8 / 0 XE → 0.35 U (стъпка 0.05)", d['recommended_units'] == 0.35, d)
+    d = dose(5.5, 2); check("под целта: 5.5 / 2 XE → 2 − 0.5 = 1.5 U (обратна корекция)", d['correction_units'] == -0.5 and d['recommended_units'] == 1.5, d)
+    d = dose(5.0, 1); check("5.0 / 1 XE → 1 − 0.65 = 0.35 U", d['correction_units'] == -0.65 and d['recommended_units'] == 0.35, d)
+    d = dose(4.5, 0); check("под целта без храна: 4.5 / 0 XE → 0 U (никога отрицателна доза)", d['recommended_units'] == 0 and d['blocked'] is False, d)
+    d = dose(3.5, 3); check("хипо блокът остава (< 4.0)", d['blocked'] is True and d['recommended_units'] == 0, d)
+    d = dose(16.0, 2); check("кетонното предупреждение остава", any(w.get('code') == 'ketones_check' for w in d['warnings']), d)
+    d = dose_g(7.0, 3, 36); check("грамове = XE: 36 g ≡ 3 XE → 3 U", d['recommended_units'] == 3.0 and d['source']['carbs_from'] == 'g', d)
+    d = dose_g(7.0, 3, 30); check("грамове печелят: 3 XE + 30 g → 30/12 = 2.5 U", d['recommended_units'] == 2.5 and d['carbs_g_used'] == 30, d)
+    d = dose_g(7.0, 2, 25); check("25 g → 2.08 → 2.1 U (стъпка 0.05)", d['recommended_units'] == 2.1, d)
+    # IOB
+    put_fast(1.0, 0.5)
+    d = dose(13.0, 0); check("IOB 1.0 U: 13 / 0 XE → (13−7)/3 − 1.0 = 1.0 U", d['recommended_units'] == 1.0 and d['correction_raw_units'] == 2.0 and abs(d['iob_units'] - 1.0) < 0.02, d)
+    check("IOB: предупреждението за скорошна доза остава", any(w.get('code') == 'stacking' for w in d['warnings']), d['warnings'])
+    clear_entries(); put_fast(2.0, 0.5)
+    d = dose(10.0, 0); check("IOB 2 U > корекция 1 U → корекция 0 (не отрицателна), показан използван IOB 1.0", d['correction_units'] == 0 and d['recommended_units'] == 0 and d['iob_used_units'] == 1.0 and d['breakdown_params']['iob'] == 1.0 and d['iob_units'] >= 1.98, d)
+    d = dose(10.0, 2); check("IOB не намалява частта за храна: 10 / 2 XE с IOB 2 → 2 U", d['recommended_units'] == 2.0, d)
+    d = dose(5.5, 2); check("IOB не задълбочава отрицателната корекция: 5.5 / 2 XE → 1.5 U, използван IOB 0", d['recommended_units'] == 1.5 and d['iob_used_units'] == 0 and d['breakdown_params']['iob'] == 0, d)
+    clear_entries(); put_fast(3.0, 60)
+    d = dose(16.0, 0)
+    check("линейна IOB по подразбиране: 3 U преди 1 ч → 3 × (1 − 60/210) = 2.14", d['source']['iob_curve'] == 'linear' and abs(d['iob_units'] - 2.14) < 0.011, d)
+    check("16 / 0 XE с IOB 2.14 → 3.0 − 2.14 = 0.85 U", d['recommended_units'] == 0.85, d)
+    # settings edited through the API apply on the next calculation (no restart)
+    r = c_a1.put('/api/settings', json={'iob_curve': 'exponential'}, headers=HA1)
+    check("PUT iob_curve=exponential → 200", r.status_code == 200 and r.json()['iob_curve'] == 'exponential', r.text[:200])
+    d = dose(16.0, 0)
+    check("експоненциална от настройките: IOB = 3 × крива(60) ≈ 1.87", d['source']['iob_curve'] == 'exponential' and abs(d['iob_units'] - round(3 * fr(60, 210, 55), 2)) < 0.011, d)
+    r = c_a1.put('/api/settings', json={'iob_curve': 'linear', 'iob_dia_hours': 2.0}, headers=HA1)
+    d = dose(16.0, 0)
+    check("DIA 2 ч от настройките: IOB 3 × (1 − 60/120) = 1.5", d['source']['dia_h'] == 2.0 and abs(d['iob_units'] - 1.5) < 0.011, d)
+    clear_entries()
+    r = c_a1.put('/api/settings', json={'correction_target_bg': 8.0}, headers=HA1)
+    d = dose(14.0, 0); check("цел 8.0 от настройките: (14−8)/3 = 2.0 U", d['source']['target'] == 8.0 and d['recommended_units'] == 2.0, d)
+    r = c_a1.put('/api/settings', json={'xe_grams_carbs': 10}, headers=HA1)
+    d = dose(8.0, 3); check("1 XE = 10 g от настройките: 3 XE = 30 g ÷ 12 = 2.5 U", d['recommended_units'] == 2.5 and d['source']['g_per_xe'] == 10, d)
+    for bad in ({'correction_target_bg': 20}, {'correction_target_bg': 2}, {'iob_dia_hours': 12}, {'iob_curve': 'foo'}):
+        r = c_a1.put('/api/settings', json=bad, headers=HA1)
+        check(f"невалидно {bad} → 422", r.status_code == 422, r.status_code)
+    st = c_a1.get('/api/settings', headers=HA1).json()
+    check("GET /api/settings връща новите полета", st['correction_target_bg'] == 8.0 and st['iob_dia_hours'] == 2.0 and st['iob_curve'] == 'linear', st)
+    r = c_a1.post('/api/settings/reset', headers=HA1)
+    st = r.json(); check("reset → цел 7.0, DIA 3.5, линейна, 12 g", st['correction_target_bg'] == 7.0 and st['iob_dia_hours'] == 3.5 and st['iob_curve'] == 'linear' and st['xe_grams_carbs'] == 12, st)
+    clear_entries(); put_fast(3.0, 210); put_fast(3.0, 400)
+    d = dose(13.0, 0); check("IOB на/след DIA (3.5 ч) → 0", d['iob_units'] == 0 and d['recommended_units'] == 2.0, d)
+    clear_entries(); put_fast(5.0, -60)
+    d = dose(13.0, 0); check("доза с бъдещо време → игнорира се", d['iob_units'] == 0, d)
+    clear_entries(); put_fast(1.0, 30, naive=True)
+    d = dose(13.0, 0); check("наивно време (без зона = UTC) → броено, без грешка", 0.8 < d['iob_units'] < 1.0, d)
+    clear_entries()
+    # profile without ISF → full old behaviour
+    r = c_a1.post('/api/profiles', json={'name':'QA no-isf', 'active_from':'2021-01-01', 'basal':[0.5]*24,
+                  'isf':[], 'cr':[{'from':'00:00','value':12}], 'notes':''}, headers=HA1)
+    d = dose(7.0, 3); check("профил без ISF → изцяло старото поведение (9 U)", d['recommended_units'] == 9 and d['source']['kind'] == 'settings', d)
+    # same-day tie → newest row; calculator and /api/profiles/active agree
+    for nm in ('QA tie A', 'QA tie B'):
+        c_a1.post('/api/profiles', json={'name':nm, 'active_from':'2022-01-01', 'basal':[0.5]*24,
+                  'isf':[{'from':'00:00','value':3}], 'cr':[{'from':'00:00','value':12}], 'notes':''}, headers=HA1)
+    act = c_a1.get('/api/profiles/active', headers=HA1).json()['active']
+    d = dose(7.0, 1)
+    check("един и същ ден → по-новият; калкулаторът = /api/profiles/active", act['name'] == 'QA tie B' and d['source']['name'] == 'QA tie B', (act['name'], d['source']))
+finally:
+    app_a1.CALC_FROM_PROFILE = False
+for p_ in c_a1.get('/api/profiles', headers=HA1).json():
+    c_a1.delete(f"/api/profiles/{p_['id']}", headers=HA1)
+app_a1.CALC_FROM_PROFILE = True
+try:
+    d = dose(7.0, 3); check("флаг ВКЛ., но няма профил → fallback към settings (9 U)", d['recommended_units'] == 9 and d['source']['kind'] == 'settings', d)
+finally:
+    app_a1.CALC_FROM_PROFILE = False
+
+
 # ========== FINAL REPORT ==========
 print("\n" + "="*60)
 print(f"РЕЗУЛТАТ: {PASSED} passed, {FAILED} failed")
